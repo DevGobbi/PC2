@@ -66,6 +66,64 @@ public class ContaDAO {
         }
     }
 
+    // Consulta usada pelo atendimento remoto. A excecao permite ao servidor
+    // diferenciar falha de banco de dados de uma conta inexistente.
+    public double consultarSaldo(int numero) throws SQLException {
+        String sql = "SELECT saldo FROM contas WHERE numero = ?";
+        try (Connection conexao = Conexao.abrir();
+             PreparedStatement stmt = conexao.prepareStatement(sql)) {
+            stmt.setInt(1, numero);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getDouble("saldo");
+                }
+                throw new SQLException("Conta nao encontrada.");
+            }
+        }
+    }
+
+    // A operacao e feita diretamente no banco para evitar lost update.
+    public void depositar(int numero, double valor) throws SQLException {
+        validarValor(valor, "deposito");
+
+        String sql = "UPDATE contas SET saldo = saldo + ? WHERE numero = ?";
+        try (Connection conexao = Conexao.abrir();
+             PreparedStatement stmt = conexao.prepareStatement(sql)) {
+            stmt.setDouble(1, valor);
+            stmt.setInt(2, numero);
+
+            if (stmt.executeUpdate() == 0) {
+                throw new SQLException("Conta nao encontrada.");
+            }
+        }
+    }
+
+    // O saldo e verificado e debitado na mesma instrucao SQL.
+    public void sacar(int numero, double valor) throws SQLException {
+        validarValor(valor, "saque");
+
+        String sql = "UPDATE contas SET saldo = saldo - ? "
+                + "WHERE numero = ? AND saldo >= ?";
+        try (Connection conexao = Conexao.abrir();
+             PreparedStatement stmt = conexao.prepareStatement(sql)) {
+            stmt.setDouble(1, valor);
+            stmt.setInt(2, numero);
+            stmt.setDouble(3, valor);
+
+            if (stmt.executeUpdate() == 0) {
+                // Se a consulta nao encontrar a conta, propaga "Conta nao encontrada".
+                consultarSaldo(numero);
+                throw new SQLException("Saldo insuficiente.");
+            }
+        }
+    }
+
+    private void validarValor(double valor, String operacao) throws SQLException {
+        if (!Double.isFinite(valor) || valor <= 0) {
+            throw new SQLException("O valor do " + operacao + " deve ser positivo.");
+        }
+    }
+
     public void transferir(int numeroOrigem, int numeroDestino, double valor, TarifaStrategy estrategia) throws SQLException {
         if (valor <= 0) {
             throw new SQLException("Valor da transferencia deve ser maior que zero.");
@@ -105,7 +163,6 @@ public class ContaDAO {
             }
 
             new TransferenciaDAO().inserir(conexao, new Transferencia(numeroOrigem, numeroDestino, valor, tarifa));
-
             conexao.commit();
         } catch (SQLException e) {
             if (conexao != null) {
