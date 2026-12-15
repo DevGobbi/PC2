@@ -188,6 +188,8 @@ public class GerenciadorContas extends JFrame {
             labelDetalhes.setText("<html>Numero: " + c.getNumero()
                     + "<br>Titular: " + c.getTitular()
                     + "<br>Saldo: R$ " + c.getSaldo() + "</html>");
+        } else {
+            labelDetalhes.setText("Selecione uma conta");
         }
     }
 
