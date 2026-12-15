@@ -27,7 +27,7 @@ Implementacao didatica de atendimento bancario remoto usando Java 17, sockets TC
 No terminal do Windows, execute:
 
 ```powershell
-mysql -u root -p < banco.sql
+cmd /c "mysql -u root -p < banco.sql"
 ```
 
 Se o comando `mysql` nao estiver no PATH, abra o MySQL Workbench e execute o conteudo de `banco.sql`.
