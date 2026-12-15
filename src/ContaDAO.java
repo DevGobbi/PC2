@@ -66,61 +66,72 @@ public class ContaDAO {
         }
     }
 
-    // Consulta usada pelo atendimento remoto. A excecao permite ao servidor
-    // diferenciar falha de banco de dados de uma conta inexistente.
+    // Consulta usada pelo atendimento remoto.
     public double consultarSaldo(int numero) throws SQLException {
         String sql = "SELECT saldo FROM contas WHERE numero = ?";
         try (Connection conexao = Conexao.abrir();
              PreparedStatement stmt = conexao.prepareStatement(sql)) {
             stmt.setInt(1, numero);
             try (ResultSet rs = stmt.executeQuery()) {
-                if (rs.next()) {
-                    return rs.getDouble("saldo");
-                }
+                if (rs.next()) return rs.getDouble("saldo");
                 throw new SQLException("Conta nao encontrada.");
             }
         }
     }
 
-    // A operacao e feita diretamente no banco para evitar lost update.
+    // Bloqueia a linha no banco, aplica as regras da ContaCorrente e grava
+    // o novo saldo na mesma transacao. Isso sincroniza GUI e clientes remotos.
     public void depositar(int numero, double valor) throws SQLException {
-        validarValor(valor, "deposito");
-
-        String sql = "UPDATE contas SET saldo = saldo + ? WHERE numero = ?";
-        try (Connection conexao = Conexao.abrir();
-             PreparedStatement stmt = conexao.prepareStatement(sql)) {
-            stmt.setDouble(1, valor);
-            stmt.setInt(2, numero);
-
-            if (stmt.executeUpdate() == 0) {
-                throw new SQLException("Conta nao encontrada.");
-            }
-        }
+        alterarSaldoComRegraDeDominio(numero, valor, true);
     }
 
-    // O saldo e verificado e debitado na mesma instrucao SQL.
     public void sacar(int numero, double valor) throws SQLException {
-        validarValor(valor, "saque");
-
-        String sql = "UPDATE contas SET saldo = saldo - ? "
-                + "WHERE numero = ? AND saldo >= ?";
-        try (Connection conexao = Conexao.abrir();
-             PreparedStatement stmt = conexao.prepareStatement(sql)) {
-            stmt.setDouble(1, valor);
-            stmt.setInt(2, numero);
-            stmt.setDouble(3, valor);
-
-            if (stmt.executeUpdate() == 0) {
-                // Se a consulta nao encontrar a conta, propaga "Conta nao encontrada".
-                consultarSaldo(numero);
-                throw new SQLException("Saldo insuficiente.");
-            }
-        }
+        alterarSaldoComRegraDeDominio(numero, valor, false);
     }
 
-    private void validarValor(double valor, String operacao) throws SQLException {
+    private void alterarSaldoComRegraDeDominio(int numero, double valor, boolean deposito)
+            throws SQLException {
+        String selecionar = "SELECT titular, saldo FROM contas WHERE numero = ? FOR UPDATE";
+        String atualizar = "UPDATE contas SET saldo = ? WHERE numero = ?";
+
         if (!Double.isFinite(valor) || valor <= 0) {
-            throw new SQLException("O valor do " + operacao + " deve ser positivo.");
+            throw new SQLException("O valor deve ser positivo.");
+        }
+
+        try (Connection conexao = Conexao.abrir()) {
+            conexao.setAutoCommit(false);
+            try {
+                ContaCorrente conta;
+                try (PreparedStatement stmt = conexao.prepareStatement(selecionar)) {
+                    stmt.setInt(1, numero);
+                    try (ResultSet rs = stmt.executeQuery()) {
+                        if (!rs.next()) throw new SQLException("Conta nao encontrada.");
+                        conta = new ContaCorrente(numero, rs.getString("titular"),
+                                rs.getDouble("saldo"));
+                    }
+                }
+
+                try {
+                    if (deposito) conta.depositar(valor);
+                    else conta.sacar(valor);
+                } catch (SaldoInsuficienteException | IllegalArgumentException e) {
+                    throw new SQLException(e.getMessage(), e);
+                }
+
+                try (PreparedStatement stmt = conexao.prepareStatement(atualizar)) {
+                    stmt.setDouble(1, conta.getSaldo());
+                    stmt.setInt(2, numero);
+                    if (stmt.executeUpdate() != 1) {
+                        throw new SQLException("Nao foi possivel atualizar a conta.");
+                    }
+                }
+                conexao.commit();
+            } catch (SQLException e) {
+                try { conexao.rollback(); } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
         }
     }
 
