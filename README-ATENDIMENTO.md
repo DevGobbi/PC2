@@ -9,15 +9,18 @@ Implementacao didatica de atendimento bancario remoto usando Java 17, sockets TC
 - Deposito.
 - Saque com validacao de saldo.
 - Persistencia no MySQL.
-- Protecao contra saque concorrente: o debito e realizado em um unico UPDATE condicional.
+- Operacoes Swing e TCP passam pela mesma camada de servico e persistencia.
+- Saques e depositos usam transacao JDBC com bloqueio da linha (`SELECT ... FOR UPDATE`) e aplicam as regras de `ContaCorrente`.
+- A interface Swing continua disponivel e atualiza os saldos consultando o banco.
 - Protocolo de texto simples, uma solicitacao por linha.
 
 ## Estrutura
 
 - `Servidor.java`: abre o ServerSocket e cria uma Thread para cada cliente.
 - `ClienteHandler.java`: recebe e interpreta os comandos de um cliente.
-- `Cliente.java`: cliente de terminal.
-- `BancoService.java`: camada de servico compartilhada entre as Threads.
+- `Cliente.java`: cliente de terminal TCP para demonstrar conexoes simultaneas.
+- `GerenciadorContas.java`: interface Swing original, integrada ao mesmo servico bancario.
+- `BancoService.java`: camada de servico usada pela GUI e pelas Threads do servidor.
 - `ContaDAO.java`: acesso ao MySQL via JDBC.
 - `DatabaseConfig.java`: configuracao da conexao.
 - `banco.sql`: cria o banco, a tabela e duas contas para teste.
@@ -81,7 +84,17 @@ java -cp "out;lib\mysql-connector-j-9.x.x.jar" Servidor
 
 O servidor fica aguardando conexoes na porta 5000. Para usar outra porta, informe o numero como argumento.
 
-## 6. Conectar clientes
+## 6. Abrir a interface Swing
+
+Com o servidor MySQL configurado e o projeto compilado, execute em outro terminal:
+
+```powershell
+java -cp "out;lib\\mysql-connector-j-9.x.x.jar" GerenciadorContas
+```
+
+A interface original continua funcionando. Saques e depositos consultam o saldo atual no banco, aplicam as regras da classe `ContaCorrente` e recarregam a conta apos a operacao. Use o botao **Atualizar saldos** para refletir operacoes feitas por clientes TCP enquanto a janela estiver aberta.
+
+## 7. Conectar clientes
 
 Abra outro terminal para cada cliente:
 
@@ -100,7 +113,7 @@ SAIR
 
 Use ponto como separador decimal nos valores, por exemplo `150.50`.
 
-## 7. Demonstrar concorrencia na prova
+## 8. Demonstrar concorrencia na prova
 
 1. Consulte o saldo da conta 1001 (inicialmente R$ 1.000,00).
 2. Abra dois clientes em terminais diferentes.
@@ -125,13 +138,14 @@ O banco verifica e debita na mesma instrucao, evitando que duas requisicoes cons
 - `Socket`: representa a comunicacao com um cliente.
 - `Thread`: permite atender clientes em paralelo.
 - `Runnable`: define o trabalho executado pela Thread.
-- `synchronized`: serializa o acesso aos metodos do mesmo objeto `BancoService`.
+- `synchronized`: serializa chamadas dentro da mesma instancia de `BancoService`.
+- `SELECT ... FOR UPDATE`: bloqueia a linha da conta durante a transacao, coordenando alteracoes feitas pela GUI e por clientes TCP, mesmo em instancias diferentes do servico.
 - `PreparedStatement`: envia comandos SQL com parametros.
 - `try-with-resources`: fecha sockets e recursos JDBC automaticamente.
 
 ## Observacoes
 
 - O `BancoService` deve ser criado uma unica vez no servidor e compartilhado com todos os handlers. Criar um servico por cliente faria com que o `synchronized` nao coordenasse as Threads.
-- A atualizacao condicional no SQL e a protecao essencial contra saldo negativo, inclusive se houver mais de um processo servidor.
+- O bloqueio transacional da linha e a validacao feita por `ContaCorrente` mantem o saldo consistente entre a GUI e os clientes TCP.
 - Para um sistema financeiro real, prefira `DECIMAL` no banco e `BigDecimal` em Java. Esta versao mantem `double` para acompanhar o projeto didatico existente.
 - O JAR do Connector/J nao e versionado no repositorio; mantenha-o localmente em `lib`.
