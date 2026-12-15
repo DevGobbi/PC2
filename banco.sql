@@ -5,7 +5,6 @@ CREATE TABLE IF NOT EXISTS contas (
     numero INT PRIMARY KEY,
     titular VARCHAR(100) NOT NULL,
     saldo DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-    CONSTRAINT chk_contas_saldo CHECK (saldo >= 0)
 );
 
 -- Contas de demonstracao. INSERT IGNORE evita duplicar os registros
