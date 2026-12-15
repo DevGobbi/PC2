@@ -4,8 +4,8 @@ USE banco_digital;
 CREATE TABLE IF NOT EXISTS contas (
     numero INT PRIMARY KEY,
     titular VARCHAR(100) NOT NULL,
-    saldo DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-);
+    saldo DECIMAL(10,2) NOT NULL DEFAULT 0.00
+) ENGINE=InnoDB;
 
 -- Contas de demonstracao. INSERT IGNORE evita duplicar os registros
 -- e preserva o saldo caso o script seja executado novamente.
