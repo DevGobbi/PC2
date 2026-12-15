@@ -1,6 +1,7 @@
 import java.io.*;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.*;
@@ -27,14 +28,56 @@ public class AtendimentoIntegracaoTest {
         if (!condicao) throw new AssertionError(mensagem);
     }
 
+    // Cada tarefa cria seu proprio BancoService/ContaDAO: nao compartilham synchronized.
+    private static void executarDuasInstanciasEmParalelo(boolean deposito) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch pronto = new CountDownLatch(2);
+        CountDownLatch disparar = new CountDownLatch(1);
+        List<Future<?>> tarefas = new ArrayList<>();
+
+        for (int i = 0; i < 2; i++) {
+            tarefas.add(pool.submit(() -> {
+                pronto.countDown();
+                if (!disparar.await(5, TimeUnit.SECONDS)) {
+                    throw new AssertionError("Timeout aguardando operacoes simultaneas.");
+                }
+                BancoService servicoIndependente = new BancoService();
+                try {
+                    if (deposito) servicoIndependente.depositar(1002, 100);
+                    else servicoIndependente.sacar(1002, 600);
+                } catch (SQLException e) {
+                    if (deposito) throw new RuntimeException(e);
+                    // Um dos saques deve falhar por saldo insuficiente.
+                    if (!e.getMessage().contains("Saldo insuficiente")) throw new RuntimeException(e);
+                }
+                return null;
+            }));
+        }
+
+        exigir(pronto.await(5, TimeUnit.SECONDS), "Instancias nao ficaram prontas.");
+        disparar.countDown();
+        for (Future<?> tarefa : tarefas) tarefa.get(10, TimeUnit.SECONDS);
+        pool.shutdownNow();
+    }
+
     public static void main(String[] args) throws Exception {
-        // Confirma conexoes independentes e consulta de contas distintas.
+        // Consultas por conexoes TCP independentes.
         String saldo1 = comando("SALDO|1001");
         String saldo2 = comando("SALDO|1002");
         exigir(saldo1.startsWith("OK|"), "Consulta da conta 1001 falhou: " + saldo1);
         exigir(saldo2.startsWith("OK|"), "Consulta da conta 1002 falhou: " + saldo2);
+        System.out.println("PASSOU: dois clientes consultaram contas distintas.");
 
-        // Quatro clientes disparam operacoes ao mesmo tempo na mesma conta.
+        // Entradas invalidas e conta inexistente devem ser recusadas pelo servidor.
+        exigir(comando("DEPOSITAR|1001|0").startsWith("ERRO|"), "Deposito zero deveria ser recusado.");
+        exigir(comando("SACAR|1001|-10").startsWith("ERRO|"), "Saque negativo deveria ser recusado.");
+        exigir(comando("DEPOSITAR|9999|10").startsWith("ERRO|"), "Conta inexistente deveria ser recusada.");
+        exigir(comando("DEPOSITAR|abc|10").startsWith("ERRO|"), "Numero de conta invalido deveria ser recusado.");
+        exigir(comando("COMANDO_INVALIDO").startsWith("ERRO|"), "Comando invalido deveria ser recusado.");
+        exigir(comando("SAIR").startsWith("OK|"), "Comando SAIR deveria encerrar corretamente.");
+        System.out.println("PASSOU: validacao de valores, conta, comando e encerramento.");
+
+        // Concorrencia entre quatro clientes TCP usando a instancia compartilhada do servidor.
         ExecutorService pool = Executors.newFixedThreadPool(4);
         CountDownLatch pronto = new CountDownLatch(4);
         CountDownLatch disparar = new CountDownLatch(1);
@@ -79,9 +122,14 @@ public class AtendimentoIntegracaoTest {
         String saldoFinal = comando("SALDO|1001");
         exigir(saldoFinal.contains("500.00"),
                 "Saldo final deveria ser R$ 500,00, resposta: " + saldoFinal);
+        System.out.println("PASSOU: clientes TCP concorrentes mantiveram saldo consistente (R$ 500,00).");
 
-        System.out.println("PASSOU: dois clientes consultaram contas distintas.");
-        System.out.println("PASSOU: dois depositos e dois saques concorrentes.");
-        System.out.println("PASSOU: saldo final consistente (R$ 500,00).");
+        // Duas instancias BancoService independentes testam o bloqueio no proprio MySQL.
+        executarDuasInstanciasEmParalelo(true);  // 500 + 100 + 100 = 700
+        executarDuasInstanciasEmParalelo(false); // um saque de 600 passa; o outro e recusado
+        String saldoIndependente = comando("SALDO|1002");
+        exigir(saldoIndependente.contains("100.00"),
+                "Saldo da conta 1002 deveria ser R$ 100,00, resposta: " + saldoIndependente);
+        System.out.println("PASSOU: transacoes concorrentes de instancias independentes (R$ 100,00).");
     }
 }
