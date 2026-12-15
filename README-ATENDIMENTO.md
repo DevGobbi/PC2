@@ -60,14 +60,16 @@ Tambem e possivel definir `DB_USER` e `DB_URL`. As variaveis de ambiente substit
 
 ## 4. Compilar no Windows (Java 17)
 
-Na raiz do projeto:
+Na raiz do projeto, no terminal PowerShell do VS Code:
 
 ```powershell
-mkdir out
-javac -encoding UTF-8 -cp "lib\mysql-connector-j-9.x.x.jar" -d out src\*.java
+New-Item -ItemType Directory -Force out | Out-Null
+New-Item -ItemType Directory -Force lib | Out-Null
+$sources = (Get-ChildItem -Path src -Filter *.java).FullName
+javac --release 17 -encoding UTF-8 -cp "lib\\mysql-connector-j-9.x.x.jar" -d out $sources
 ```
 
-Se a pasta `out` ja existir, o PowerShell pode avisar; basta continuar.
+Ajuste o nome do JAR no comando para corresponder ao arquivo que voce baixou.
 
 ## 5. Iniciar o servidor
 
