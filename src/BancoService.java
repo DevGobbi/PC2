@@ -1,7 +1,7 @@
 import java.sql.SQLException;
 
 /*
- * Fachada das operacoes bancarias usadas pelos clientes TCP.
+ * Fachada das operacoes bancarias usada pela interface Swing e pelos clientes TCP.
  * Uma unica instancia deve ser compartilhada por todas as Threads do servidor.
  */
 public class BancoService {
