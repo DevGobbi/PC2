@@ -16,6 +16,7 @@ public class GerenciadorContas extends JFrame {
     private JLabel labelDetalhes = new JLabel("Selecione uma conta");
     private JTextField campoValor = new JTextField(10);
     private ContaDAO dao = new ContaDAO();
+    private BancoService banco = new BancoService();
 
     public GerenciadorContas() {
         super("Gerenciador de Contas Bancárias");
@@ -49,6 +50,7 @@ public class GerenciadorContas extends JFrame {
         JButton btnTotal = new JButton("Saldo Total");
         JButton btnAgrupar = new JButton("Agrupar por Faixa");
         JButton btnSalvar = new JButton("Salvar");
+        JButton btnAtualizar = new JButton("Atualizar saldos");
 
         btnAdicionar.addActionListener(e -> adicionarConta());
         btnRemover.addActionListener(e -> removerConta());
@@ -56,6 +58,8 @@ public class GerenciadorContas extends JFrame {
         btnTotal.addActionListener(e -> saldoTotal());
         btnAgrupar.addActionListener(e -> agruparPorFaixa());
         btnSalvar.addActionListener(e -> salvarContas("contas_atualizadas.txt"));
+        btnAtualizar.addActionListener(e -> recarregarContas(lista.getSelectedValue() == null
+                ? -1 : lista.getSelectedValue().getNumero()));
 
         JPanel painelSul = new JPanel();
         painelSul.add(btnAdicionar);
@@ -64,6 +68,7 @@ public class GerenciadorContas extends JFrame {
         painelSul.add(btnTotal);
         painelSul.add(btnAgrupar);
         painelSul.add(btnSalvar);
+        painelSul.add(btnAtualizar);
         add(painelSul, BorderLayout.SOUTH);
 
         JButton btnOrdenarSaldo = new JButton("Ordenar por Saldo");
@@ -142,14 +147,12 @@ public class GerenciadorContas extends JFrame {
         double valor = lerValor();
         if (valor < 0) return;
         try {
-            c.sacar(valor);
-            dao.atualizarSaldo(c.getNumero(), c.getSaldo());
+            banco.sacar(c.getNumero(), valor);
             JOptionPane.showMessageDialog(this, "Saque realizado com sucesso.");
-        } catch (SaldoInsuficienteException | IllegalArgumentException e) {
+        } catch (SQLException | IllegalArgumentException e) {
             JOptionPane.showMessageDialog(this, "Erro: " + e.getMessage());
         }
-        atualizarDetalhes();
-        lista.repaint();
+        recarregarContas(c.getNumero());
     }
 
     private void depositar() {
@@ -158,14 +161,25 @@ public class GerenciadorContas extends JFrame {
         double valor = lerValor();
         if (valor < 0) return;
         try {
-            c.depositar(valor);
-            dao.atualizarSaldo(c.getNumero(), c.getSaldo());
+            banco.depositar(c.getNumero(), valor);
             JOptionPane.showMessageDialog(this, "Deposito realizado com sucesso.");
-        } catch (IllegalArgumentException e) {
+        } catch (SQLException | IllegalArgumentException e) {
             JOptionPane.showMessageDialog(this, "Erro: " + e.getMessage());
         }
+        recarregarContas(c.getNumero());
+    }
+
+    // Reconsulta o banco para refletir tambem operacoes feitas por clientes TCP.
+    private void recarregarContas(int numeroSelecionado) {
+        contas = dao.listar();
+        refreshModelo();
+        for (int i = 0; i < modelo.size(); i++) {
+            if (modelo.get(i).getNumero() == numeroSelecionado) {
+                lista.setSelectedIndex(i);
+                break;
+            }
+        }
         atualizarDetalhes();
-        lista.repaint();
     }
 
     private void atualizarDetalhes() {
@@ -174,6 +188,8 @@ public class GerenciadorContas extends JFrame {
             labelDetalhes.setText("<html>Numero: " + c.getNumero()
                     + "<br>Titular: " + c.getTitular()
                     + "<br>Saldo: R$ " + c.getSaldo() + "</html>");
+        } else {
+            labelDetalhes.setText("Selecione uma conta");
         }
     }
 

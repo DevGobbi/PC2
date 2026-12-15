@@ -66,6 +66,75 @@ public class ContaDAO {
         }
     }
 
+    // Consulta usada pelo atendimento remoto.
+    public double consultarSaldo(int numero) throws SQLException {
+        String sql = "SELECT saldo FROM contas WHERE numero = ?";
+        try (Connection conexao = Conexao.abrir();
+             PreparedStatement stmt = conexao.prepareStatement(sql)) {
+            stmt.setInt(1, numero);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) return rs.getDouble("saldo");
+                throw new SQLException("Conta nao encontrada.");
+            }
+        }
+    }
+
+    // Bloqueia a linha no banco, aplica as regras da ContaCorrente e grava
+    // o novo saldo na mesma transacao. Isso sincroniza GUI e clientes remotos.
+    public void depositar(int numero, double valor) throws SQLException {
+        alterarSaldoComRegraDeDominio(numero, valor, true);
+    }
+
+    public void sacar(int numero, double valor) throws SQLException {
+        alterarSaldoComRegraDeDominio(numero, valor, false);
+    }
+
+    private void alterarSaldoComRegraDeDominio(int numero, double valor, boolean deposito)
+            throws SQLException {
+        String selecionar = "SELECT titular, saldo FROM contas WHERE numero = ? FOR UPDATE";
+        String atualizar = "UPDATE contas SET saldo = ? WHERE numero = ?";
+
+        if (!Double.isFinite(valor) || valor <= 0) {
+            throw new SQLException("O valor deve ser positivo.");
+        }
+
+        try (Connection conexao = Conexao.abrir()) {
+            conexao.setAutoCommit(false);
+            try {
+                ContaCorrente conta;
+                try (PreparedStatement stmt = conexao.prepareStatement(selecionar)) {
+                    stmt.setInt(1, numero);
+                    try (ResultSet rs = stmt.executeQuery()) {
+                        if (!rs.next()) throw new SQLException("Conta nao encontrada.");
+                        conta = new ContaCorrente(numero, rs.getString("titular"),
+                                rs.getDouble("saldo"));
+                    }
+                }
+
+                try {
+                    if (deposito) conta.depositar(valor);
+                    else conta.sacar(valor);
+                } catch (SaldoInsuficienteException | IllegalArgumentException e) {
+                    throw new SQLException(e.getMessage(), e);
+                }
+
+                try (PreparedStatement stmt = conexao.prepareStatement(atualizar)) {
+                    stmt.setDouble(1, conta.getSaldo());
+                    stmt.setInt(2, numero);
+                    if (stmt.executeUpdate() != 1) {
+                        throw new SQLException("Nao foi possivel atualizar a conta.");
+                    }
+                }
+                conexao.commit();
+            } catch (SQLException e) {
+                try { conexao.rollback(); } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
     public void transferir(int numeroOrigem, int numeroDestino, double valor, TarifaStrategy estrategia) throws SQLException {
         if (valor <= 0) {
             throw new SQLException("Valor da transferencia deve ser maior que zero.");
@@ -105,7 +174,6 @@ public class ContaDAO {
             }
 
             new TransferenciaDAO().inserir(conexao, new Transferencia(numeroOrigem, numeroDestino, valor, tarifa));
-
             conexao.commit();
         } catch (SQLException e) {
             if (conexao != null) {
